@@ -1,4 +1,4 @@
-name: Update First Bank rates
+name: Update Bank rates
 
 on:
   schedule:
@@ -23,7 +23,7 @@ jobs:
           extensions: curl, iconv, mbstring
 
       - name: Check and update rates
-        run: php FirstBankRates.php
+        run: php BankRates.php
 
       - name: Commit if changed
         run: |
