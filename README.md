@@ -26,13 +26,13 @@ Deploy from a branch → `main` / root）後即可在網路上開啟。
 | `Land.json` | 土地銀行利率資料（變化紀錄，央行歷史自 2008 年 11 月起） |
 | `Changhwa.json` | 彰化銀行利率資料（變化紀錄，央行歷史僅至 2008 年 11 月，其後為目前牌告） |
 | `Cooperative.json` | 合作金庫利率資料（變化紀錄） |
-| `FirstBankRates.php` | 抓取／更新利率：檢查六家銀行牌告，有變化才新增一筆到對應 JSON |
-| `FirstChart.php` | PHP 版圖表（需 PHP 伺服器，讀取六個 JSON 資料檔） |
+| `BankRates.php` | 抓取／更新利率：檢查六家銀行牌告，有變化才新增一筆到對應 JSON |
+| `Chart.php` | PHP 版圖表（需 PHP 伺服器，讀取六個 JSON 資料檔） |
 | `.github/workflows/update-rates.yml` | GitHub Actions：每天自動執行更新程式並 commit |
 
 ## 自動更新
 
-GitHub Actions 每天台灣時間 08:30 執行 `php FirstBankRates.php`：
+GitHub Actions 每天台灣時間 08:30 執行 `php BankRates.php`：
 抓六家銀行目前牌告與對應 JSON 最後一筆比對，有變化才新增紀錄並 commit，
 GitHub Pages 圖表隨即顯示最新資料。也可在 Actions 頁面手動觸發
 （Update First Bank rates → Run workflow）。
@@ -41,11 +41,18 @@ GitHub Pages 圖表隨即顯示最新資料。也可在 Actions 頁面手動觸�
 ## 本機執行
 
 ```bash
-php FirstBankRates.php          # 檢查並更新六家銀行 JSON
-php FirstBankRates.php --bank=huanan  # 只處理華南銀行（first|taiwan|huanan|land|changhwa|cooperative）
-php FirstBankRates.php --rebuild # 重新抓取近 20 年歷史重建
-php -S localhost:8000           # 開啟 http://localhost:8000/FirstChart.php
+php BankRates.php          # 檢查並更新六家銀行 JSON
+php BankRates.php --bank=huanan  # 只處理華南銀行（first|taiwan|huanan|land|changhwa|cooperative）
+php BankRates.php --rebuild # 重新抓取 2001 年至今歷史重建
+php -S localhost:8000           # 開啟 http://localhost:8000/Chart.php
 ```
+
+## LINE 通知（選用）
+
+在程式同資料夾放 `config.php`（在其中定義 `LINEMsg($flag, $message)`），
+利率變化時會自動以 LINE 通知：預設 `--line=0` 僅通知管理者，`--line=1` 通知
+`line-db.json` 中所有已登錄使用者，`--line=off` 關閉。沒有 `config.php` 時自動略過。
+`config.php` 內含 LINE Token，已列入 `.gitignore`，請勿上傳到公開 repo。
 
 ## 資料來源
 
