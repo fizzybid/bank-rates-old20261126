@@ -1,18 +1,19 @@
 <?php
 /**
- * 第一銀行新台幣利率圖表（RWD）
+ * 第一銀行／臺灣銀行新台幣利率圖表（RWD）
  *
- * 讀取同資料夾的 First.json，畫出固定利率與機動利率的階梯走勢圖。
- * 可選擇：存款種類（定期存款／定期儲蓄存款）、期別、顯示期間。
+ * 讀取同資料夾的 First.json 與 Taiwan.json，畫出固定利率與機動利率的階梯走勢圖。
+ * 可選擇：銀行（第一銀行／臺灣銀行）、存款種類（定期存款／定期儲蓄存款）、期別、顯示期間。
  *
  * 使用方式：
- *   1. 將 FirstChart.php 與 First.json 放在同一資料夾（網頁伺服器目錄）。
+ *   1. 將 FirstChart.php、First.json、Taiwan.json 放在同一資料夾（網頁伺服器目錄）。
  *   2. 瀏覽器開啟 FirstChart.php。
  *   3. 本機測試可用 PHP 內建伺服器：php -S localhost:8000
  *      然後開啟 http://localhost:8000/FirstChart.php
  *
  * 亦可帶參數指定預設選項，例如：
- *   FirstChart.php?type=time_deposit&tenor=3m&range=10
+ *   FirstChart.php?bank=taiwan&type=time_deposit&tenor=3m&range=10
+ *   bank : first（第一銀行）| taiwan（臺灣銀行）
  *   type : time_deposit（定期存款）| time_savings_deposit（定期儲蓄存款）
  *   tenor: 1m | 3m | 6m | 9m | 1y | 2y | 3y（定儲僅 1y/2y/3y）
  *   range: all | 20 | 10 | 5（年）
@@ -23,25 +24,36 @@
 
 declare(strict_types=1);
 
-$jsonPath = __DIR__ . DIRECTORY_SEPARATOR . 'First.json';
+$bankFiles = [
+    'first'  => 'First.json',
+    'taiwan' => 'Taiwan.json',
+];
 $error = null;
-$payload = ['meta' => null, 'records' => []];
+$payload = ['banks' => []];
 
-if (!is_file($jsonPath)) {
-    $error = '找不到 First.json。請先執行 FirstBankRates.php 建立資料，並將 First.json 與本程式放在同一資料夾。';
-} else {
-    $raw = file_get_contents($jsonPath);
+foreach ($bankFiles as $key => $file) {
+    $path = __DIR__ . DIRECTORY_SEPARATOR . $file;
+    if (!is_file($path)) {
+        continue;
+    }
+    $raw = file_get_contents($path);
     $data = $raw === false ? null : json_decode($raw, true);
-    if (!is_array($data) || empty($data['records']) || !is_array($data['records'])) {
-        $error = 'First.json 格式不正確或沒有資料，請重新執行 FirstBankRates.php。';
-    } else {
-        $payload = [
+    if (is_array($data) && !empty($data['records']) && is_array($data['records'])) {
+        $payload['banks'][$key] = [
             'meta'    => $data['meta'] ?? null,
             'records' => array_values($data['records']),
         ];
     }
 }
+if (empty($payload['banks'])) {
+    $error = '找不到 First.json／Taiwan.json，或資料格式不正確。'
+        . '請先執行 FirstBankRates.php 建立資料，並將 JSON 檔與本程式放在同一資料夾。';
+}
 
+$bank  = $_GET['bank']  ?? 'first';
+if (!isset($bankFiles[$bank]) || !isset($payload['banks'][$bank])) {
+    $bank = $payload['banks'] ? array_key_first($payload['banks']) : 'first';
+}
 $type  = $_GET['type']  ?? 'time_savings_deposit';
 $tenor = $_GET['tenor'] ?? '1y';
 $range = $_GET['range'] ?? 'all';
@@ -69,7 +81,7 @@ $payloadJson = json_encode(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>第一銀行新台幣利率走勢</title>
+<title>第一銀行／臺灣銀行新台幣利率走勢</title>
 <style>
   :root{
     --bg:#f4f6f9; --card:#ffffff; --text:#17202b; --muted:#66727f;
@@ -170,14 +182,18 @@ $payloadJson = json_encode(
 </head>
 <body>
 <div class="wrap">
-  <section class="card" aria-label="第一銀行利率圖表">
-    <h1 id="title">第一銀行利率走勢</h1>
+  <section class="card" aria-label="銀行利率圖表">
+    <h1 id="title">銀行利率走勢</h1>
     <p class="subtitle">新台幣一般存款牌告年利率（%），固定與機動利率，階梯圖（調整後維持至下次調整）</p>
 
 <?php if ($error !== null): ?>
     <div class="error"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div>
 <?php else: ?>
     <div class="controls">
+      <div class="control-group">
+        <span>銀行</span>
+        <div class="chips" id="bankChips" role="group" aria-label="銀行"></div>
+      </div>
       <div class="control-group">
         <span>存款種類</span>
         <div class="chips" id="typeChips" role="group" aria-label="存款種類"></div>
@@ -227,7 +243,12 @@ $payloadJson = json_encode(
 <script>
 'use strict';
 const DATA = <?= $payloadJson ?>;
+const BANKS = [
+  {key:'first',  label:'第一銀行', file:'First.json'},
+  {key:'taiwan', label:'臺灣銀行', file:'Taiwan.json'}
+];
 const INITIAL = {
+  bank: <?= json_encode($bank) ?>,
   type: <?= json_encode($type) ?>,
   tenor: <?= json_encode($tenor) ?>,
   range: <?= json_encode($range) ?>
@@ -288,7 +309,7 @@ function cssVar(name){
 
 /** 依目前選擇取出資料點；期間篩選時保留期初前最後一筆，維持階梯連續 */
 function getPoints(){
-  const all = DATA.records
+  const all = (DATA.banks[state.bank] || {records:[]}).records
     .map(r => {
       const cell = (r[state.type] || {})[state.tenor] || {};
       return {
@@ -340,7 +361,16 @@ function buildChips(el, options, current, onPick){
     el.appendChild(btn);
   });
 }
+function bankLabel(key){
+  const b = BANKS.find(b => b.key === key);
+  return b ? b.label : key;
+}
 function renderControls(){
+  buildChips($('bankChips'),
+    BANKS.filter(b => DATA.banks[b.key]), state.bank, key => {
+    state.bank = key;
+    update();
+  });
   buildChips($('typeChips'), TYPES, state.type, key => {
     state.type = key;
     if (!tenorsFor(key).some(t => t.key === state.tenor)) state.tenor = '1y';
@@ -495,7 +525,7 @@ function draw(){
 /* ---------------- 統計與表格 ---------------- */
 function renderStatsAndTable(){
   const {tablePoints} = getPoints();
-  const title = '第一銀行' + tenorLabel(state.tenor) + typeLabel(state.type) + '利率走勢';
+  const title = bankLabel(state.bank) + tenorLabel(state.tenor) + typeLabel(state.type) + '利率走勢';
   $('title').textContent = title;
   document.title = title;
   canvas.setAttribute('aria-label', title + '，固定與機動利率');
@@ -539,11 +569,11 @@ function renderStatsAndTable(){
       fmtRate(p.floating) + '</td><td>' + diff + '</td></tr>';
   }).join('');
 
-  const meta = DATA.meta || {};
+  const meta = (DATA.banks[state.bank] || {}).meta || {};
   const checked = meta.last_checked_at ? '資料最後檢查：' + meta.last_checked_at + '。' : '';
   $('footnote').textContent =
-    checked + '歷史資料為中央銀行月資料（日期為年月），最新牌告為第一銀行官網資料；' +
-    '一般存款牌告，不含大額存款與優利專案。實際利率以第一銀行公告為準。';
+    checked + '歷史資料為中央銀行月資料（日期為年月），最新牌告為' + bankLabel(state.bank) + '官網資料；' +
+    '一般存款牌告，不含大額存款與優利專案。實際利率以該銀行公告為準。';
 }
 
 function update(){

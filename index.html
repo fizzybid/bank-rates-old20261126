@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>第一銀行新台幣利率走勢</title>
+<title>第一銀行／臺灣銀行新台幣利率走勢</title>
 <style>
   :root{
     --bg:#f4f6f9; --card:#ffffff; --text:#17202b; --muted:#66727f;
@@ -104,11 +104,15 @@
 </head>
 <body>
 <div class="wrap">
-  <section class="card" aria-label="第一銀行利率圖表">
-    <h1 id="title">第一銀行利率走勢</h1>
+  <section class="card" aria-label="銀行利率圖表">
+    <h1 id="title">銀行利率走勢</h1>
     <p class="subtitle">新台幣一般存款牌告年利率（%），固定與機動利率，階梯圖（調整後維持至下次調整）</p>
 
     <div class="controls">
+      <div class="control-group">
+        <span>銀行</span>
+        <div class="chips" id="bankChips" role="group" aria-label="銀行"></div>
+      </div>
       <div class="control-group">
         <span>存款種類</span>
         <div class="chips" id="typeChips" role="group" aria-label="存款種類"></div>
@@ -155,9 +159,14 @@
 
 <script>
 'use strict';
-let DATA = {meta:null, records:[]};
+let DATA = {banks:{}};
 const params = new URLSearchParams(location.search);
+const BANKS = [
+  {key:'first',  label:'第一銀行', file:'First.json'},
+  {key:'taiwan', label:'臺灣銀行', file:'Taiwan.json'}
+];
 const INITIAL = {
+  bank: BANKS.some(b => b.key === params.get('bank')) ? params.get('bank') : 'first',
   type: ['time_deposit','time_savings_deposit'].includes(params.get('type'))
     ? params.get('type') : 'time_savings_deposit',
   tenor: ['1m','3m','6m','9m','1y','2y','3y'].includes(params.get('tenor'))
@@ -169,20 +178,28 @@ if (INITIAL.type === 'time_savings_deposit' &&
     !['1y','2y','3y'].includes(INITIAL.tenor)) INITIAL.tenor = '1y';
 
 async function init(){
-  try{
-    const res = await fetch('First.json', {cache:'no-cache'});
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const data = await res.json();
-    if (!data || !Array.isArray(data.records) || !data.records.length){
-      throw new Error('First.json 沒有資料');
+  const results = await Promise.all(BANKS.map(async bank => {
+    try{
+      const res = await fetch(bank.file, {cache:'no-cache'});
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (!data || !Array.isArray(data.records) || !data.records.length){
+        throw new Error(bank.file + ' 沒有資料');
+      }
+      return [bank.key, {meta:data.meta || null, records:data.records}];
+    }catch(e){
+      return [bank.key, null];
     }
-    DATA = {meta:data.meta || null, records:data.records};
-    update();
-  }catch(e){
+  }));
+  DATA.banks = Object.fromEntries(results.filter(([,v]) => v));
+  if (!Object.keys(DATA.banks).length){
     document.getElementById('title').textContent = '資料載入失敗';
     document.getElementById('footnote').textContent =
-      '無法讀取 First.json（' + e.message + '）。請確認 First.json 與本頁在同一資料夾。';
+      '無法讀取 First.json／Taiwan.json。請確認資料檔與本頁在同一資料夾。';
+    return;
   }
+  if (!DATA.banks[state.bank]) state.bank = Object.keys(DATA.banks)[0];
+  update();
 }
 
 const TYPES = [
@@ -240,7 +257,7 @@ function cssVar(name){
 
 /** 依目前選擇取出資料點；期間篩選時保留期初前最後一筆，維持階梯連續 */
 function getPoints(){
-  const all = DATA.records
+  const all = (DATA.banks[state.bank] || {records:[]}).records
     .map(r => {
       const cell = (r[state.type] || {})[state.tenor] || {};
       return {
@@ -292,7 +309,16 @@ function buildChips(el, options, current, onPick){
     el.appendChild(btn);
   });
 }
+function bankLabel(key){
+  const b = BANKS.find(b => b.key === key);
+  return b ? b.label : key;
+}
 function renderControls(){
+  buildChips($('bankChips'),
+    BANKS.filter(b => DATA.banks[b.key]), state.bank, key => {
+    state.bank = key;
+    update();
+  });
   buildChips($('typeChips'), TYPES, state.type, key => {
     state.type = key;
     if (!tenorsFor(key).some(t => t.key === state.tenor)) state.tenor = '1y';
@@ -447,7 +473,7 @@ function draw(){
 /* ---------------- 統計與表格 ---------------- */
 function renderStatsAndTable(){
   const {tablePoints} = getPoints();
-  const title = '第一銀行' + tenorLabel(state.tenor) + typeLabel(state.type) + '利率走勢';
+  const title = bankLabel(state.bank) + tenorLabel(state.tenor) + typeLabel(state.type) + '利率走勢';
   $('title').textContent = title;
   document.title = title;
   canvas.setAttribute('aria-label', title + '，固定與機動利率');
@@ -491,11 +517,11 @@ function renderStatsAndTable(){
       fmtRate(p.floating) + '</td><td>' + diff + '</td></tr>';
   }).join('');
 
-  const meta = DATA.meta || {};
+  const meta = (DATA.banks[state.bank] || {}).meta || {};
   const checked = meta.last_checked_at ? '資料最後檢查：' + meta.last_checked_at + '。' : '';
   $('footnote').textContent =
-    checked + '歷史資料為中央銀行月資料（日期為年月），最新牌告為第一銀行官網資料；' +
-    '一般存款牌告，不含大額存款與優利專案。實際利率以第一銀行公告為準。';
+    checked + '歷史資料為中央銀行月資料（日期為年月），最新牌告為' + bankLabel(state.bank) + '官網資料；' +
+    '一般存款牌告，不含大額存款與優利專案。實際利率以該銀行公告為準。';
 }
 
 function update(){

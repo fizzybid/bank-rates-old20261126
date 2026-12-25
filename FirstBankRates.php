@@ -1,21 +1,24 @@
 <?php
 /**
- * 第一銀行新台幣存款牌告利率：近 20 年歷史 + 變化檢查
+ * 第一銀行與臺灣銀行新台幣存款牌告利率：近 20 年歷史 + 變化檢查
  *
  * 用法（命令列）：
- *   php FirstBankRates.php                 檢查最新利率；有變化才新增一筆到 First.json
- *   php FirstBankRates.php --rebuild       重新抓取近 20 年歷史並重建 First.json
- *   php FirstBankRates.php --json=路徑      指定 JSON 檔路徑（預設為本程式旁的 First.json）
+ *   php FirstBankRates.php                 檢查兩家銀行最新利率；有變化才新增一筆
+ *   php FirstBankRates.php --bank=first    只處理第一銀行（資料存 First.json）
+ *   php FirstBankRates.php --bank=taiwan   只處理臺灣銀行（資料存 Taiwan.json）
+ *   php FirstBankRates.php --rebuild       重新抓取近 20 年歷史並重建 JSON
+ *   php FirstBankRates.php --bank=first --json=路徑
+ *                                          指定單一銀行的 JSON 檔路徑
  *
  * 行為：
- *   1. First.json 不存在（或沒有資料）時：
+ *   1. JSON 檔不存在（或沒有資料）時：
  *      從中央銀行開放資料「五大銀行存放款利率歷史月資料」CSV
- *      抓取第一銀行近 20 年每月牌告利率，只保留「利率有變化」的月份，
- *      再抓第一銀行官網目前牌告，若與歷史最後一筆不同，一併存入。
- *   2. First.json 已存在時：
- *      抓第一銀行官網目前牌告，與 First.json 最後一筆比對；
- *      有變化 -> 新增一筆並寫回 First.json，同時印出變動明細；
- *      無變化 -> 不新增紀錄，也不改寫 First.json。
+ *      抓取該銀行近 20 年每月牌告利率，只保留「利率有變化」的月份，
+ *      再抓該銀行官網目前牌告，若與歷史最後一筆不同，一併存入。
+ *   2. JSON 檔已存在時：
+ *      抓該銀行官網目前牌告，與 JSON 最後一筆比對；
+ *      有變化 -> 新增一筆並寫回 JSON，同時印出變動明細；
+ *      無變化 -> 不新增紀錄，也不改寫 JSON。
  *
  * 涵蓋範圍：一般存款（不含大額存款、優利專案、數位帳戶優惠）
  *   定期存款：1個月、3個月、6個月、9個月、1年、2年、3年（固定/機動）
@@ -35,6 +38,25 @@ date_default_timezone_set('Asia/Taipei');
 
 const CBC_HISTORY_CSV = 'https://www.cbc.gov.tw/public/data/OpenData/A13Rate.csv';
 const FIRSTBANK_URL   = 'https://ebank.firstbank.com.tw/BATcpibWeb/html/FQ1001.html';
+const TAIWANBANK_URL  = 'https://rate.bot.com.tw/twd?redirect=true';
+
+/** 銀行設定：key => [顯示名稱, 央行歷史資料中的銀行名稱, JSON 檔名, 官網牌告網址, 官網來源標籤] */
+const BANKS = [
+    'first' => [
+        'name' => '第一商業銀行',
+        'cbc_names' => ['第一銀行', '第一商業銀行'],
+        'json_file' => 'First.json',
+        'url' => FIRSTBANK_URL,
+        'source' => 'firstbank_official',
+    ],
+    'taiwan' => [
+        'name' => '臺灣銀行',
+        'cbc_names' => ['臺灣銀行', '台灣銀行'],
+        'json_file' => 'Taiwan.json',
+        'url' => TAIWANBANK_URL,
+        'source' => 'taiwanbank_official',
+    ],
+];
 const HISTORY_YEARS   = 20;
 
 /** 定期存款期別：JSON key => [中文標籤, 央行歷史欄位前綴] */
@@ -61,16 +83,19 @@ const TIME_SAVINGS_TENORS = [
 
 function main(array $argv): int
 {
-    $jsonPath = __DIR__ . DIRECTORY_SEPARATOR . 'First.json';
+    $bankKey = 'both';
+    $jsonPath = null;
     $rebuild  = false;
 
     foreach (array_slice($argv, 1) as $arg) {
         if ($arg === '--rebuild') {
             $rebuild = true;
+        } elseif (strpos($arg, '--bank=') === 0) {
+            $bankKey = substr($arg, 7);
         } elseif (strpos($arg, '--json=') === 0) {
             $jsonPath = substr($arg, 7);
         } elseif ($arg === '--help' || $arg === '-h') {
-            echo "用法：php FirstBankRates.php [--rebuild] [--json=路徑]\n";
+            echo "用法：php FirstBankRates.php [--bank=first|taiwan|both] [--rebuild] [--json=路徑]\n";
             return 0;
         } else {
             fwrite(STDERR, "未知參數：{$arg}\n");
@@ -78,22 +103,49 @@ function main(array $argv): int
         }
     }
 
+    if ($bankKey !== 'both' && !isset(BANKS[$bankKey])) {
+        fwrite(STDERR, "--bank 只能是 first、taiwan 或 both\n");
+        return 2;
+    }
+    if ($jsonPath !== null && $bankKey === 'both') {
+        fwrite(STDERR, "--json 需搭配 --bank=first 或 --bank=taiwan 指定單一銀行\n");
+        return 2;
+    }
+
+    $keys = $bankKey === 'both' ? array_keys(BANKS) : [$bankKey];
+    $exitCode = 0;
+    foreach ($keys as $key) {
+        $bank = BANKS[$key];
+        $path = $jsonPath ?? (__DIR__ . DIRECTORY_SEPARATOR . $bank['json_file']);
+        try {
+            processBank($bank, $path, $rebuild);
+        } catch (Throwable $e) {
+            fwrite(STDERR, "錯誤（{$bank['name']}）：" . $e->getMessage() . "\n");
+            $exitCode = 1;
+        }
+    }
+    return $exitCode;
+}
+
+function processBank(array $bank, string $jsonPath, bool $rebuild): void
+{
+    echo "== {$bank['name']} ==\n";
     $store = (!$rebuild && is_file($jsonPath)) ? loadStore($jsonPath) : null;
 
     if ($store === null || empty($store['records'])) {
         // 第一次執行（或重建）：建立近 20 年歷史
         echo "建立近 " . HISTORY_YEARS . " 年歷史資料中（中央銀行開放資料）...\n";
-        $records = fetchHistoryRecords();
+        $records = fetchHistoryRecords($bank);
         echo '歷史變化紀錄：' . count($records) . " 筆\n";
 
         $store = [
             'meta' => [
-                'bank'        => '第一商業銀行',
+                'bank'        => $bank['name'],
                 'currency'    => 'TWD',
                 'description' => '新台幣一般存款牌告年利率（%），定期存款 1/3/6/9 個月與 1/2/3 年、定期儲蓄存款 1/2/3 年，含固定與機動；不含大額存款與優利專案。',
                 'sources'     => [
                     'history' => CBC_HISTORY_CSV . '（中央銀行五大銀行存放款利率歷史月資料，月資料）',
-                    'current' => FIRSTBANK_URL . '（第一銀行新台幣存款利率牌告）',
+                    'current' => $bank['url'] . '（' . $bank['name'] . '新台幣存款利率牌告）',
                 ],
                 'created_at'      => date('Y-m-d H:i:s'),
                 'updated_at'      => date('Y-m-d H:i:s'),
@@ -104,7 +156,7 @@ function main(array $argv): int
     }
 
     // 抓官網目前牌告並比對
-    $current = fetchCurrentRecord();
+    $current = fetchCurrentRecord($bank);
     $last    = $store['records'] ? $store['records'][count($store['records']) - 1] : null;
     $store['meta']['last_checked_at'] = date('Y-m-d H:i:s');
 
@@ -122,15 +174,13 @@ function main(array $argv): int
         echo "利率無變化（與最後一筆相同），未新增紀錄。\n";
         echo '目前牌告生效日期：' . ($current['effective_at'] ?? $current['date']) . "\n";
     }
-
-    return 0;
 }
 
 /* ------------------------------------------------------------------ */
 /* 歷史資料（中央銀行開放資料，月資料）                                  */
 /* ------------------------------------------------------------------ */
 
-function fetchHistoryRecords(): array
+function fetchHistoryRecords(array $bank): array
 {
     $raw = httpGet(CBC_HISTORY_CSV);
     $raw = preg_replace('/^\xEF\xBB\xBF/', '', $raw); // 去除 UTF-8 BOM
@@ -161,8 +211,8 @@ function fetchHistoryRecords(): array
     $monthly = [];
 
     foreach ($rows as $row) {
-        $bank = trim((string)($row['銀行'] ?? ''));
-        if ($bank !== '第一銀行' && $bank !== '第一商業銀行') {
+        $rowBank = trim((string)($row['銀行'] ?? ''));
+        if (!in_array($rowBank, $bank['cbc_names'], true)) {
             continue;
         }
         $ym = parseYearMonth((string)($row['年月'] ?? ''));
@@ -183,7 +233,7 @@ function fetchHistoryRecords(): array
     }
 
     if (!$monthly) {
-        throw new RuntimeException('中央銀行歷史資料中找不到第一銀行的紀錄');
+        throw new RuntimeException('中央銀行歷史資料中找不到' . $bank['name'] . '的紀錄');
     }
     ksort($monthly);
 
@@ -227,12 +277,19 @@ function parseYearMonth(string $value): ?string
 }
 
 /* ------------------------------------------------------------------ */
-/* 目前牌告（第一銀行官網）                                              */
+/* 目前牌告（各銀行官網）                                              */
 /* ------------------------------------------------------------------ */
 
-function fetchCurrentRecord(): array
+function fetchCurrentRecord(array $bank): array
 {
-    $html = httpGet(FIRSTBANK_URL);
+    return $bank['source'] === 'taiwanbank_official'
+        ? fetchTaiwanBankCurrent($bank)
+        : fetchFirstBankCurrent($bank);
+}
+
+function fetchFirstBankCurrent(array $bank): array
+{
+    $html = httpGet($bank['url']);
     $html = toUtf8($html);
 
     $effectiveAt = null;
@@ -314,13 +371,13 @@ function fetchCurrentRecord(): array
     $ordered = ['time_deposit' => [], 'time_savings_deposit' => []];
     foreach (TIME_DEPOSIT_TENORS as $key => $_) {
         if (!isset($result['time_deposit'][$key])) {
-            throw new RuntimeException("第一銀行官網解析失敗：缺少定期存款 {$key}");
+            throw new RuntimeException($bank['name'] . "官網解析失敗：缺少定期存款 {$key}");
         }
         $ordered['time_deposit'][$key] = $result['time_deposit'][$key];
     }
     foreach (TIME_SAVINGS_TENORS as $key => $_) {
         if (!isset($result['time_savings_deposit'][$key])) {
-            throw new RuntimeException("第一銀行官網解析失敗：缺少定期儲蓄存款 {$key}");
+            throw new RuntimeException($bank['name'] . "官網解析失敗：缺少定期儲蓄存款 {$key}");
         }
         $ordered['time_savings_deposit'][$key] = $result['time_savings_deposit'][$key];
     }
@@ -330,7 +387,111 @@ function fetchCurrentRecord(): array
         'effective_at' => $effectiveAt,
         'checked_at'   => date('Y-m-d H:i:s'),
         'type'         => 'official_current',
-        'source'       => 'firstbank_official',
+        'source'       => $bank['source'],
+    ], $ordered);
+}
+
+/**
+ * 臺灣銀行牌告頁（rate.bot.com.tw/twd）：
+ * 欄位順序為「機動利率、固定利率」，金額分為「一般」與「五百萬元(含)以上」，
+ * 只取一般金額；期別以區間表示，如「一年~未滿二年」對應 1y。
+ */
+function fetchTaiwanBankCurrent(array $bank): array
+{
+    $html = toUtf8(httpGet($bank['url']));
+
+    $effectiveAt = null;
+    if (preg_match('/實施日期[：:]\s*([0-9]{4}\/[0-9]{2}\/[0-9]{2})/u', $html, $m)) {
+        $effectiveAt = str_replace('/', '-', $m[1]);
+    }
+
+    $tenorKeys = [
+        '一個月~未滿三個月' => '1m',
+        '三個月~未滿六個月' => '3m',
+        '六個月~未滿九個月' => '6m',
+        '九個月~未滿十二個月' => '9m',
+        '一年~未滿二年' => '1y',
+        '二年~未滿三年' => '2y',
+        '三年' => '3y',
+    ];
+
+    $result = ['time_deposit' => [], 'time_savings_deposit' => []];
+    $section = null;
+
+    if (preg_match_all('/<tr\b[^>]*>(.*?)<\/tr>/is', $html, $rowMatches)) {
+        foreach ($rowMatches[1] as $rowHtml) {
+            if (!preg_match_all('/<t[dh]\b[^>]*>(.*?)<\/t[dh]>/is', $rowHtml, $cellMatches)) {
+                continue;
+            }
+            $cells = [];
+            foreach ($cellMatches[1] as $cellHtml) {
+                $text = html_entity_decode(strip_tags($cellHtml), ENT_QUOTES, 'UTF-8');
+                $text = preg_replace('/\s+/u', '', $text);
+                $text = str_replace(['～', '〜'], '~', $text);
+                if ($text !== '') {
+                    $cells[] = $text;
+                }
+            }
+            if (!$cells) {
+                continue;
+            }
+
+            foreach ($cells as $cell) {
+                if ($cell === '定期儲蓄存款') {
+                    $section = 'time_savings_deposit';
+                } elseif ($cell === '定期存款') {
+                    $section = 'time_deposit';
+                }
+            }
+            if ($section === null) {
+                continue;
+            }
+
+            foreach ($cells as $i => $cell) {
+                if (!isset($tenorKeys[$cell])) {
+                    continue;
+                }
+                // 期別後需為「一般」金額，其後兩個數字依序為機動、固定
+                if (($cells[$i + 1] ?? '') !== '一般') {
+                    break;
+                }
+                $numbers = [];
+                for ($j = $i + 2; $j < count($cells) && count($numbers) < 2; $j++) {
+                    if (is_numeric($cells[$j])) {
+                        $numbers[] = (float)$cells[$j];
+                    }
+                }
+                if (count($numbers) === 2) {
+                    $result[$section][$tenorKeys[$cell]] = [
+                        'fixed'    => $numbers[1],
+                        'floating' => $numbers[0],
+                    ];
+                }
+                break;
+            }
+        }
+    }
+
+    $ordered = ['time_deposit' => [], 'time_savings_deposit' => []];
+    foreach (TIME_DEPOSIT_TENORS as $key => $_) {
+        if (!isset($result['time_deposit'][$key])) {
+            throw new RuntimeException($bank['name'] . "官網解析失敗：缺少定期存款 {$key}");
+        }
+        $ordered['time_deposit'][$key] = $result['time_deposit'][$key];
+    }
+    foreach (TIME_SAVINGS_TENORS as $key => $_) {
+        if (!isset($result['time_savings_deposit'][$key])) {
+            throw new RuntimeException($bank['name'] . "官網解析失敗：缺少定期儲蓄存款 {$key}");
+        }
+        $ordered['time_savings_deposit'][$key] = $result['time_savings_deposit'][$key];
+    }
+
+    return array_merge([
+        'date'         => $effectiveAt ?? date('Y-m-d'),
+        'effective_at' => $effectiveAt,
+        'checked_at'   => date('Y-m-d H:i:s'),
+        'type'         => 'official_current',
+        'source'       => $bank['source'],
     ], $ordered);
 }
 
@@ -421,7 +582,7 @@ function loadStore(string $path): ?array
         : null;
 }
 
-/** 原子寫入：先寫暫存檔再 rename，避免中斷造成 First.json 損壞 */
+/** 原子寫入：先寫暫存檔再 rename，避免中斷造成 JSON 檔損壞 */
 function saveStore(string $path, array $store): void
 {
     $json = json_encode(
@@ -482,7 +643,7 @@ function httpGet(string $url): string
     return $body;
 }
 
-/** 第一銀行官網可能是 Big5 編碼；若非 UTF-8 則轉換 */
+/** 銀行官網可能是 Big5 編碼；若非 UTF-8 則轉換 */
 function toUtf8(string $text): string
 {
     if (preg_match('//u', $text) === 1 && strpos($text, '定期存款') !== false) {
