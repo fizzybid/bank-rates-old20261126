@@ -1,19 +1,20 @@
 <?php
 /**
- * 第一銀行與臺灣銀行新台幣存款牌告利率：近 20 年歷史 + 變化檢查
+ * 六家銀行新台幣存款牌告利率：2001 年至今歷史 + 變化檢查
  *
  * 用法（命令列）：
- *   php FirstBankRates.php                 檢查兩家銀行最新利率；有變化才新增一筆
+ *   php FirstBankRates.php                 檢查六家銀行最新利率；有變化才新增一筆
  *   php FirstBankRates.php --bank=first    只處理第一銀行（資料存 First.json）
  *   php FirstBankRates.php --bank=taiwan   只處理臺灣銀行（資料存 Taiwan.json）
- *   php FirstBankRates.php --rebuild       重新抓取近 20 年歷史並重建 JSON
+ *   其他銀行：--bank=huanan（華南）| land（土地）| changhwa（彰化）| cooperative（合作金庫）
+ *   php FirstBankRates.php --rebuild       重新抓取 2001 年至今歷史並重建 JSON
  *   php FirstBankRates.php --bank=first --json=路徑
  *                                          指定單一銀行的 JSON 檔路徑
  *
  * 行為：
  *   1. JSON 檔不存在（或沒有資料）時：
  *      從中央銀行開放資料「五大銀行存放款利率歷史月資料」CSV
- *      抓取該銀行近 20 年每月牌告利率，只保留「利率有變化」的月份，
+ *      抓取該銀行 2001 年 1 月至今每月牌告利率，只保留「利率有變化」的月份，
  *      再抓該銀行官網目前牌告，若與歷史最後一筆不同，一併存入。
  *   2. JSON 檔已存在時：
  *      抓該銀行官網目前牌告，與 JSON 最後一筆比對；
@@ -39,6 +40,7 @@ date_default_timezone_set('Asia/Taipei');
 const CBC_HISTORY_CSV = 'https://www.cbc.gov.tw/public/data/OpenData/A13Rate.csv';
 const FIRSTBANK_URL   = 'https://ebank.firstbank.com.tw/BATcpibWeb/html/FQ1001.html';
 const TAIWANBANK_URL  = 'https://rate.bot.com.tw/twd?redirect=true';
+const CBC_BOARD_CSV   = 'https://www.cbc.gov.tw/public/data/OpenData/Rate.csv';
 
 /** 銀行設定：key => [顯示名稱, 央行歷史資料中的銀行名稱, JSON 檔名, 官網牌告網址, 官網來源標籤] */
 const BANKS = [
@@ -56,8 +58,40 @@ const BANKS = [
         'url' => TAIWANBANK_URL,
         'source' => 'taiwanbank_official',
     ],
+    'huanan' => [
+        'name' => '華南商業銀行',
+        'cbc_names' => ['華南銀行', '華南商業銀行'],
+        'json_file' => 'Huanan.json',
+        'url' => CBC_BOARD_CSV,
+        'source' => 'cbc_board_rate',
+        'cbc_code' => '0080000',
+    ],
+    'land' => [
+        'name' => '臺灣土地銀行',
+        'cbc_names' => ['土地銀行', '臺灣土地銀行'],
+        'json_file' => 'Land.json',
+        'url' => CBC_BOARD_CSV,
+        'source' => 'cbc_board_rate',
+        'cbc_code' => '0050000',
+    ],
+    'changhwa' => [
+        'name' => '彰化商業銀行',
+        'cbc_names' => ['彰化銀行', '彰化商業銀行'],
+        'json_file' => 'Changhwa.json',
+        'url' => CBC_BOARD_CSV,
+        'source' => 'cbc_board_rate',
+        'cbc_code' => '0090000',
+    ],
+    'cooperative' => [
+        'name' => '合作金庫銀行',
+        'cbc_names' => ['合作金庫', '合作金庫銀行'],
+        'json_file' => 'Cooperative.json',
+        'url' => CBC_BOARD_CSV,
+        'source' => 'cbc_board_rate',
+        'cbc_code' => '0060000',
+    ],
 ];
-const HISTORY_YEARS   = 20;
+const HISTORY_START   = '2001-01';
 
 /** 定期存款期別：JSON key => [中文標籤, 央行歷史欄位前綴] */
 const TIME_DEPOSIT_TENORS = [
@@ -95,7 +129,7 @@ function main(array $argv): int
         } elseif (strpos($arg, '--json=') === 0) {
             $jsonPath = substr($arg, 7);
         } elseif ($arg === '--help' || $arg === '-h') {
-            echo "用法：php FirstBankRates.php [--bank=first|taiwan|both] [--rebuild] [--json=路徑]\n";
+            echo "用法：php FirstBankRates.php [--bank=first|taiwan|huanan|land|changhwa|cooperative|both] [--rebuild] [--json=路徑]\n";
             return 0;
         } else {
             fwrite(STDERR, "未知參數：{$arg}\n");
@@ -104,11 +138,11 @@ function main(array $argv): int
     }
 
     if ($bankKey !== 'both' && !isset(BANKS[$bankKey])) {
-        fwrite(STDERR, "--bank 只能是 first、taiwan 或 both\n");
+        fwrite(STDERR, "--bank 只能是 " . implode('、', array_keys(BANKS)) . " 或 both\n");
         return 2;
     }
     if ($jsonPath !== null && $bankKey === 'both') {
-        fwrite(STDERR, "--json 需搭配 --bank=first 或 --bank=taiwan 指定單一銀行\n");
+        fwrite(STDERR, "--json 需搭配 --bank 指定單一銀行\n");
         return 2;
     }
 
@@ -134,7 +168,7 @@ function processBank(array $bank, string $jsonPath, bool $rebuild): void
 
     if ($store === null || empty($store['records'])) {
         // 第一次執行（或重建）：建立近 20 年歷史
-        echo "建立近 " . HISTORY_YEARS . " 年歷史資料中（中央銀行開放資料）...\n";
+        echo "建立 " . HISTORY_START . " 至今歷史資料中（中央銀行開放資料）...\n";
         $records = fetchHistoryRecords($bank);
         echo '歷史變化紀錄：' . count($records) . " 筆\n";
 
@@ -145,7 +179,9 @@ function processBank(array $bank, string $jsonPath, bool $rebuild): void
                 'description' => '新台幣一般存款牌告年利率（%），定期存款 1/3/6/9 個月與 1/2/3 年、定期儲蓄存款 1/2/3 年，含固定與機動；不含大額存款與優利專案。',
                 'sources'     => [
                     'history' => CBC_HISTORY_CSV . '（中央銀行五大銀行存放款利率歷史月資料，月資料）',
-                    'current' => $bank['url'] . '（' . $bank['name'] . '新台幣存款利率牌告）',
+                    'current' => $bank['source'] === 'cbc_board_rate'
+                        ? $bank['url'] . '（中央銀行各金融機構牌告利率）'
+                        : $bank['url'] . '（' . $bank['name'] . '新台幣存款利率牌告）',
                 ],
                 'created_at'      => date('Y-m-d H:i:s'),
                 'updated_at'      => date('Y-m-d H:i:s'),
@@ -207,7 +243,7 @@ function fetchHistoryRecords(array $bank): array
         $rows[] = array_combine($header, array_slice($values, 0, count($header)));
     }
 
-    $startYm = sprintf('%04d-01', (int)date('Y') - HISTORY_YEARS + 1); // 近 20 年（含今年）
+    $startYm = HISTORY_START; // 2001 年 1 月至今
     $monthly = [];
 
     foreach ($rows as $row) {
@@ -282,6 +318,9 @@ function parseYearMonth(string $value): ?string
 
 function fetchCurrentRecord(array $bank): array
 {
+    if ($bank['source'] === 'cbc_board_rate') {
+        return fetchCbcBoardCurrent($bank);
+    }
     return $bank['source'] === 'taiwanbank_official'
         ? fetchTaiwanBankCurrent($bank)
         : fetchFirstBankCurrent($bank);
@@ -384,6 +423,74 @@ function fetchFirstBankCurrent(array $bank): array
 
     return array_merge([
         'date'         => $effectiveAt ? substr($effectiveAt, 0, 10) : date('Y-m-d'),
+        'effective_at' => $effectiveAt,
+        'checked_at'   => date('Y-m-d H:i:s'),
+        'type'         => 'official_current',
+        'source'       => $bank['source'],
+    ], $ordered);
+}
+
+/**
+ * 中央銀行各金融機構牌告利率（Rate.csv）：以金融機構代號篩選，
+ * 只取「一般」額度的定期存款與定期儲蓄存款；
+ * 存期起日（天）對應期別：30=1m、90=3m、180=6m、270=9m、360=1y、720=2y、1080=3y；
+ * 利率欄位為整數（2 位整數/3 位小數），例如 01850 = 1.850%。
+ */
+function fetchCbcBoardCurrent(array $bank): array
+{
+    $csv = toUtf8(httpGet(CBC_BOARD_CSV));
+    $tenorByDays = [30 => '1m', 90 => '3m', 180 => '6m', 270 => '9m', 360 => '1y', 720 => '2y', 1080 => '3y'];
+    $result = ['time_deposit' => [], 'time_savings_deposit' => []];
+    $effectiveAt = null;
+
+    foreach (preg_split('/\r\n|\r|\n/', $csv) as $line) {
+        if (trim($line) === '') {
+            continue;
+        }
+        $cols = str_getcsv($line);
+        if (count($cols) < 14 || trim($cols[1]) !== $bank['cbc_code']) {
+            continue;
+        }
+        $item = preg_replace('/[\s\x{3000}]+/u', '', $cols[4]);
+        $tier = preg_replace('/[\s\x{3000}]+/u', '', $cols[9]);
+        if ($tier !== '一般') {
+            continue;
+        }
+        $section = $item === '定期存款' ? 'time_deposit'
+            : ($item === '定期儲蓄存款' ? 'time_savings_deposit' : null);
+        if ($section === null) {
+            continue;
+        }
+        $days = (int)$cols[5];
+        if (!isset($tenorByDays[$days])) {
+            continue;
+        }
+        $result[$section][$tenorByDays[$days]] = [
+            'fixed'    => (int)$cols[12] / 1000,
+            'floating' => (int)$cols[13] / 1000,
+        ];
+        $eff = trim($cols[10]); // 民國年日期，如 1151221
+        if (preg_match('/^(\d{3})(\d{2})(\d{2})$/', $eff, $m)) {
+            $effectiveAt = sprintf('%04d-%s-%s', (int)$m[1] + 1911, $m[2], $m[3]);
+        }
+    }
+
+    $ordered = ['time_deposit' => [], 'time_savings_deposit' => []];
+    foreach (TIME_DEPOSIT_TENORS as $key => $_) {
+        if (!isset($result['time_deposit'][$key])) {
+            throw new RuntimeException($bank['name'] . "央行牌告解析失敗：缺少定期存款 {$key}");
+        }
+        $ordered['time_deposit'][$key] = $result['time_deposit'][$key];
+    }
+    foreach (TIME_SAVINGS_TENORS as $key => $_) {
+        if (!isset($result['time_savings_deposit'][$key])) {
+            throw new RuntimeException($bank['name'] . "央行牌告解析失敗：缺少定期儲蓄存款 {$key}");
+        }
+        $ordered['time_savings_deposit'][$key] = $result['time_savings_deposit'][$key];
+    }
+
+    return array_merge([
+        'date'         => $effectiveAt ?? date('Y-m-d'),
         'effective_at' => $effectiveAt,
         'checked_at'   => date('Y-m-d H:i:s'),
         'type'         => 'official_current',

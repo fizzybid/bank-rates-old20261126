@@ -1,19 +1,20 @@
 <?php
 /**
- * 第一銀行／臺灣銀行新台幣利率圖表（RWD）
+ * 六家銀行新台幣利率圖表（RWD，2001 年至今）
  *
- * 讀取同資料夾的 First.json 與 Taiwan.json，畫出固定利率與機動利率的階梯走勢圖。
- * 可選擇：銀行（第一銀行／臺灣銀行）、存款種類（定期存款／定期儲蓄存款）、期別、顯示期間。
+ * 讀取同資料夾的 First.json、Taiwan.json、Huanan.json、Land.json、
+ * Changhwa.json、Cooperative.json，畫出固定利率與機動利率的階梯走勢圖。
+ * 可選擇：銀行（第一／臺灣／華南／土地／彰化／合作金庫）、存款種類（定期存款／定期儲蓄存款）、期別、顯示期間。
  *
  * 使用方式：
- *   1. 將 FirstChart.php、First.json、Taiwan.json 放在同一資料夾（網頁伺服器目錄）。
+ *   1. 將 FirstChart.php 與六個 JSON 資料檔放在同一資料夾（網頁伺服器目錄）。
  *   2. 瀏覽器開啟 FirstChart.php。
  *   3. 本機測試可用 PHP 內建伺服器：php -S localhost:8000
  *      然後開啟 http://localhost:8000/FirstChart.php
  *
  * 亦可帶參數指定預設選項，例如：
  *   FirstChart.php?bank=taiwan&type=time_deposit&tenor=3m&range=10
- *   bank : first（第一銀行）| taiwan（臺灣銀行）
+ *   bank : first | taiwan | huanan | land | changhwa | cooperative
  *   type : time_deposit（定期存款）| time_savings_deposit（定期儲蓄存款）
  *   tenor: 1m | 3m | 6m | 9m | 1y | 2y | 3y（定儲僅 1y/2y/3y）
  *   range: all | 20 | 10 | 5（年）
@@ -25,8 +26,12 @@
 declare(strict_types=1);
 
 $bankFiles = [
-    'first'  => 'First.json',
-    'taiwan' => 'Taiwan.json',
+    'first'       => 'First.json',
+    'taiwan'      => 'Taiwan.json',
+    'huanan'      => 'Huanan.json',
+    'land'        => 'Land.json',
+    'changhwa'    => 'Changhwa.json',
+    'cooperative' => 'Cooperative.json',
 ];
 $error = null;
 $payload = ['banks' => []];
@@ -46,7 +51,7 @@ foreach ($bankFiles as $key => $file) {
     }
 }
 if (empty($payload['banks'])) {
-    $error = '找不到 First.json／Taiwan.json，或資料格式不正確。'
+    $error = '找不到銀行利率 JSON 資料檔，或資料格式不正確。'
         . '請先執行 FirstBankRates.php 建立資料，並將 JSON 檔與本程式放在同一資料夾。';
 }
 
@@ -81,7 +86,7 @@ $payloadJson = json_encode(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>第一銀行／臺灣銀行新台幣利率走勢</title>
+<title>六家銀行新台幣利率走勢（2001 年至今）</title>
 <style>
   :root{
     --bg:#f4f6f9; --card:#ffffff; --text:#17202b; --muted:#66727f;
@@ -244,8 +249,12 @@ $payloadJson = json_encode(
 'use strict';
 const DATA = <?= $payloadJson ?>;
 const BANKS = [
-  {key:'first',  label:'第一銀行', file:'First.json'},
-  {key:'taiwan', label:'臺灣銀行', file:'Taiwan.json'}
+  {key:'first',       label:'第一銀行', file:'First.json'},
+  {key:'taiwan',      label:'臺灣銀行', file:'Taiwan.json'},
+  {key:'huanan',      label:'華南銀行', file:'Huanan.json'},
+  {key:'land',        label:'土地銀行', file:'Land.json'},
+  {key:'changhwa',    label:'彰化銀行', file:'Changhwa.json'},
+  {key:'cooperative', label:'合作金庫', file:'Cooperative.json'}
 ];
 const INITIAL = {
   bank: <?= json_encode($bank) ?>,

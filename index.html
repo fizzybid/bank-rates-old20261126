@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>第一銀行／臺灣銀行新台幣利率走勢</title>
+<title>六家銀行新台幣利率走勢（2001 年至今）</title>
 <style>
   :root{
     --bg:#f4f6f9; --card:#ffffff; --text:#17202b; --muted:#66727f;
@@ -162,8 +162,12 @@
 let DATA = {banks:{}};
 const params = new URLSearchParams(location.search);
 const BANKS = [
-  {key:'first',  label:'第一銀行', file:'First.json'},
-  {key:'taiwan', label:'臺灣銀行', file:'Taiwan.json'}
+  {key:'first',       label:'第一銀行', file:'First.json'},
+  {key:'taiwan',      label:'臺灣銀行', file:'Taiwan.json'},
+  {key:'huanan',      label:'華南銀行', file:'Huanan.json'},
+  {key:'land',        label:'土地銀行', file:'Land.json'},
+  {key:'changhwa',    label:'彰化銀行', file:'Changhwa.json'},
+  {key:'cooperative', label:'合作金庫', file:'Cooperative.json'}
 ];
 const INITIAL = {
   bank: BANKS.some(b => b.key === params.get('bank')) ? params.get('bank') : 'first',
@@ -195,7 +199,7 @@ async function init(){
   if (!Object.keys(DATA.banks).length){
     document.getElementById('title').textContent = '資料載入失敗';
     document.getElementById('footnote').textContent =
-      '無法讀取 First.json／Taiwan.json。請確認資料檔與本頁在同一資料夾。';
+      '無法讀取銀行利率資料檔。請確認 JSON 資料檔與本頁在同一資料夾。';
     return;
   }
   if (!DATA.banks[state.bank]) state.bank = Object.keys(DATA.banks)[0];
